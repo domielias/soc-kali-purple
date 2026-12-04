@@ -1,0 +1,1 @@
+IEX (New-Object Net.WebClient); Write-Output "T-06 TFM encoded exec test"

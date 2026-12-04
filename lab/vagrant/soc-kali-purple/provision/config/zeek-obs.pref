@@ -1,0 +1,7 @@
+Package: *
+Pin: origin download.opensuse.org
+Pin-Priority: 100
+
+Package: zeek zeek-core zeek-core-dev zeek-client zeek-spicy-dev zeekctl libbroker-dev zeek-btest zeek-btest-data zkg zeek-zkg
+Pin: origin download.opensuse.org
+Pin-Priority: 900

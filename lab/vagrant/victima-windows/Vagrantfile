@@ -1,0 +1,35 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = "gusztavvargadr/windows-11"   # imagen de evaluación
+  config.vm.communicator = "winrm"
+
+  # Red de gestión (Host-Only)
+  config.vm.network "private_network", ip: "192.168.56.21"
+
+  # Red de objetivos (Internal, sin Internet)
+  config.vm.network "private_network", ip: "10.10.10.21",
+    virtualbox__intnet: "lab-objetivos"
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.name = "victima-windows"
+    vb.memory = 3072
+    vb.cpus = 2
+    # La hora la da NTP desde el SOC; VBoxService la pisaría con la del host.
+    vb.customize ["setextradata", :id, "VBoxInternal/Devices/VMMDev/0/Config/GetHostTimeDisabled", "1"]
+  end
+
+  # Vectores de ataque compartidos (spec D-21, docs/superpowers/specs/2026-11-15-orquestador-pruebas-soc-design.md).
+  config.vm.synced_folder "../../attacks", "C:/vagrant-attacks"
+
+  # UTC y NTP desde el SOC (192.168.56.10)
+  config.vm.provision "hora", type: "shell", path: "provision/hora.ps1", privileged: true
+  # Telemetría de endpoint. El agente va después: abre canales que ya existen.
+  config.vm.provision "sysmon", type: "shell", path: "provision/install-sysmon.ps1", privileged: true
+  config.vm.provision "scriptblock", type: "shell", path: "provision/enable-scriptblock.ps1", privileged: true
+  config.vm.provision "agente", type: "shell", path: "provision/install-wazuh-agent.ps1", privileged: true
+  # SMB solo desde la red de objetivos (T-11)
+  config.vm.provision "smb", type: "shell", path: "provision/enable-smb.ps1", privileged: true
+  # D-11: WinRM cerrado en la red de objetivos (Vagrant entra por el NAT)
+  config.vm.provision "cortafuegos", type: "shell", path: "provision/cortafuegos.ps1", privileged: true
+  # Corta la salida por el NAT de control (siempre el último provisioner)
+  config.vm.provision "aislamiento", type: "shell", path: "provision/aislamiento.ps1", privileged: true
+end

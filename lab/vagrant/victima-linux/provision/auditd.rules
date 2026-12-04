@@ -1,0 +1,4 @@
+-w /etc/crontab -p wa -k cron_mod
+-w /etc/cron.d/ -p wa -k cron_mod
+-w /etc/shadow -p r -k shadow_read
+-a always,exit -F arch=b64 -S execve -k exec

@@ -1,0 +1,18 @@
+[Unit]
+Description=Zeek (sensor de red del laboratorio)
+After=network-online.target
+Wants=network-online.target
+# Antes que Wazuh: sus logs deben existir cuando logcollector los abre.
+Before=wazuh-manager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/opt/zeek/bin/zeekctl deploy
+# Wazuh salta al final de un fichero que aparece después de arrancar y pierde sus
+# primeras líneas. Creados vacíos, los abre en la posición 0.
+ExecStartPost=/usr/bin/touch /opt/zeek/spool/zeek/dns.log /opt/zeek/spool/zeek/conn.log /opt/zeek/spool/zeek/smb_mapping.log /opt/zeek/spool/zeek/smb_files.log /opt/zeek/spool/zeek/dce_rpc.log
+ExecStop=/opt/zeek/bin/zeekctl stop
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,3 @@
+test_id,fase,kind,expected,detected,t_attack,t_alert,sensor,rule_id,mitre_id,notes
+T-01,final,attack,alert,1,2026-11-01T10:00:00+00:00,2026-11-01T10:00:05+00:00,suricata,100101,T1046,
+CTRL-01,final,benign,no_alert,0,2026-11-01T10:05:00+00:00,,wazuh,,,

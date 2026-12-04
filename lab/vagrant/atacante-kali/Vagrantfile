@@ -1,0 +1,27 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = "kalilinux/rolling"
+  config.vm.hostname = "atacante-kali"
+
+  # Solo red de objetivos (Internal, sin Internet). El NIC NAT por defecto de
+  # Vagrant solo sirve para su control (SSH) y puede desconectarse tras aprovisionar.
+  config.vm.network "private_network", ip: "10.10.10.100",
+    virtualbox__intnet: "lab-objetivos"
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.name = "atacante-kali"
+    vb.memory = 3072
+    vb.cpus = 2
+    # La hora la da NTP desde el SOC; VBoxService la pisaría con la del host.
+    vb.customize ["setextradata", :id, "VBoxInternal/Devices/VMMDev/0/Config/GetHostTimeDisabled", "1"]
+  end
+
+  # Vectores de ataque compartidos (spec D-21, docs/superpowers/specs/2026-11-15-orquestador-pruebas-soc-design.md).
+  config.vm.synced_folder "../../attacks", "/vagrant-attacks"
+
+  # Fija la IP estática de la red de objetivos (eth1, sin DHCP)
+  config.vm.provision "red", type: "shell", path: "provision/05-red-objetivos.sh"
+  # UTC y NTP desde el SOC (10.10.10.10)
+  config.vm.provision "hora", type: "shell", path: "provision/07-hora.sh"
+  # Corta la salida por el NAT de control (siempre el último provisioner)
+  config.vm.provision "aislamiento", type: "shell", path: "provision/10-aislamiento.sh"
+end

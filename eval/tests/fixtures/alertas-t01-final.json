@@ -1,0 +1,4 @@
+[
+  {"rule_id": "100101", "nivel": 7, "mitre_id": "T1046", "timestamp": "2026-11-09T04:36:26.175+0000", "descripcion": "T-01 T1046: escaneo"},
+  {"rule_id": "5715", "nivel": 3, "mitre_id": "", "timestamp": "2026-11-09T04:36:20.000+0000", "descripcion": "sshd: authentication success"}
+]

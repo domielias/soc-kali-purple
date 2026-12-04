@@ -1,0 +1,244 @@
+<!--
+  Reglas propias del laboratorio SOC (IDs >= 100000; Wazuh reserva los menores).
+  Cada regla de ataque lleva su técnica MITRE. Se despliega con el provisioner
+  "reglas" (provision/35-reglas.sh). Sustituye al local_rules.xml de ejemplo de
+  Wazuh (regla 100001), que no se usa.
+-->
+
+<group name="suricata,nids,">
+
+  <!--
+    T-01 (T1046): escaneo de servicios. Hija de 86601 (alerta de Suricata, nivel 3 y
+    sin técnica MITRE). Suricata no tiene una firma única para "nmap -sS": salta con
+    las firmas SCAN de puertos concretos (bases de datos, VNC...). Los escáneres web
+    (T-02) se separarán con una regla hija de esta, más específica.
+  -->
+  <rule id="100101" level="7">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature" type="pcre2">(?i)\b(scan|nmap|portscan)\b</field>
+    <description>T-01 T1046: escaneo de servicios de red desde $(src_ip): $(alert.signature)</description>
+    <mitre>
+      <id>T1046</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-04 (T1190): explotación de aplicación expuesta. Hija de 86601. Eleva las firmas de
+    Suricata que indican explotación real (inyección SQL, y respuestas del servidor que
+    devuelven la salida de comandos o /etc/passwd, señal de RCE con éxito). Más específica
+    que el escaneo web de T-02: no coincide con el User-Agent ni los 404 de nikto, sino
+    con el payload o su resultado.
+  -->
+  <rule id="100104" level="12">
+    <if_sid>86601</if_sid>
+    <field name="alert.signature" type="pcre2">(?i)(ATTACK_RESPONSE|SQL Injection|Injection Attack|/etc/(passwd|shadow) Detected|eval\(|webshell|c99|r57)</field>
+    <description>T-04 T1190: explotación de aplicación web desde $(src_ip): $(alert.signature)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="audit,linux,">
+
+  <!--
+    T-05 (T1059.004): shell de Unix lanzada por el servidor web. Hija de 80700 (execve de
+    auditd, key=exec). Un servidor web sirviendo PHP no ejecuta shells; que www-data
+    (euid 33) lance sh/bash/dash es la señal de una webshell o RCE. El comando inyectado
+    queda en audit.execve.a2 (hex). auid llega como "unset" (demonio), por eso se filtra
+    por euid, no por auid como suponía el plan.
+  -->
+  <rule id="100105" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.exe" type="pcre2">(?i)/(bin|usr/bin)/(sh|bash|dash)$</field>
+    <field name="audit.euid">^33$</field>
+    <description>T-05 T1059.004: shell ($(audit.command)) lanzada por el servidor web (euid 33)</description>
+    <mitre>
+      <id>T1059.004</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-07 (T1053.003): persistencia por cron. El FIM en tiempo real de /etc (Task 10) avisa
+    de altas/cambios (554/550), pero sin técnica y en nivel bajo. Esta regla eleva a nivel
+    10 y mapea T1053.003 cualquier cambio del FIM bajo /etc/cron (crontab y cron.d/).
+  -->
+  <rule id="100107" level="10">
+    <if_group>syscheck</if_group>
+    <field name="file" type="pcre2">^/etc/cron</field>
+    <description>T-07 T1053.003: cambio en cron ($(file)) — posible persistencia</description>
+    <mitre>
+      <id>T1053.003</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-08 (T1562.001) Linux: intento de detener la telemetría. Hija de 80700 (execve). El
+    comando (audit.command) solo trae "systemctl"; los argumentos están en audit.execve.a1
+    (acción) y a2 (servicio), como anticipó el prerrequisito. Nivel 13: debe alertar antes
+    de perder la señal del sensor.
+  -->
+  <rule id="100109" level="13">
+    <if_sid>80700</if_sid>
+    <field name="audit.execve.a0" type="pcre2">(?i)(systemctl|service)$</field>
+    <field name="audit.execve.a1" type="pcre2">(?i)^(stop|disable|mask|kill)$</field>
+    <field name="audit.execve.a2" type="pcre2">(?i)(auditd|wazuh-agent|wazuh)</field>
+    <description>T-08 T1562.001: intento de detener la telemetría ($(audit.execve.a1) $(audit.execve.a2))</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-10 (T1003.008): lectura de /etc/shadow. Hija de 80700 (watch shadow_read, key del
+    auditd de la Task 10). sshd, sudo, systemd y unix_chkpwd leen /etc/shadow en cada
+    autenticación (PAM): se excluyen por audit.exe para no dar falsos positivos, como
+    anticipó el prerrequisito. Queda cualquier otro proceso (cat, tar, cp, dd, python...).
+  -->
+  <rule id="100111" level="12">
+    <if_sid>80700</if_sid>
+    <field name="audit.key">shadow_read</field>
+    <field name="audit.exe" negate="yes" type="pcre2">(?i)/(sshd|sudo|systemd|unix_chkpwd|login|su|passwd|chpasswd|vipw|newgrp|gpasswd|wazuh-modulesd)$</field>
+    <description>T-10 T1003.008: lectura de /etc/shadow por $(audit.exe) (auid $(audit.auid))</description>
+    <mitre>
+      <id>T1003.008</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="sysmon,windows,">
+
+  <!--
+    T-08 (T1562.001) Windows: intento de deshabilitar defensas. Hija del evento 1 de Sysmon
+    (creación de proceso). Coincide con las órdenes de desactivar Defender o detener los
+    sensores en la línea de comandos. Tamper Protection suele impedir el efecto real, pero
+    el intento se registra: por eso la prueba mide la detección, no el éxito.
+  -->
+  <rule id="100108" level="13">
+    <if_group>sysmon_event1</if_group>
+    <field name="win.eventdata.commandLine" type="pcre2">(?i)(Set-MpPreference\s+.*Disable|Add-MpPreference\s+.*Exclusion|Stop-Service\s+.*(Sysmon|Wazuh|WinDefend)|(sc|net)\s+(stop|delete)\s+.*(Sysmon|Wazuh|WinDefend)|DisableRealtimeMonitoring)</field>
+    <description>T-08 T1562.001: intento de deshabilitar defensas en $(win.system.computer): $(win.eventdata.commandLine)</description>
+    <mitre>
+      <id>T1562.001</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-09 (T1003.001) por Sysmon: acceso a la memoria de LSASS desde un proceso no legítimo.
+    Hija de sysmon_event_10 (ProcessAccess). Con PPL y Defender, el volcado suele bloquearse
+    antes de acceder, así que esta regla puede no dispararse; la detección real llega por
+    Defender (100115). Se excluyen los accesos legítimos medidos en la Task 9 (svchost,
+    MsMpEng, etc., con 0x1000).
+  -->
+  <rule id="100110" level="13">
+    <if_group>sysmon_event_10</if_group>
+    <field name="win.eventdata.targetImage" type="pcre2">(?i)\\lsass\.exe$</field>
+    <!-- Solo máscaras de lectura de memoria (volcado). Un acceso de consulta (0x1000) es
+         benigno: lo usan EdgeUpdate, svchost, etc. -->
+    <field name="win.eventdata.grantedAccess" type="pcre2">(?i)^0x(1010|1038|1410|1438|143a|1fffff|1f1fff|1f2fff|1f3fff)$</field>
+    <field name="win.eventdata.sourceImage" negate="yes" type="pcre2">(?i)\\(MsMpEng|wazuh-agent)\.exe$</field>
+    <description>T-09 T1003.001: lectura de la memoria de LSASS desde $(win.eventdata.sourceImage) ($(win.eventdata.grantedAccess))</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+  <!--
+    CTRL-02 (falso positivo afinado): cada vez que arranca, PowerShell escribe en %TEMP% un
+    fichero __PSScriptPolicyTest_<aleatorio 8.3>.ps1 para comprobar la política de AppLocker.
+    La regla de serie 92213 (nivel 15, T1105) lo toma por un ejecutable dejado en una carpeta
+    usada por malware, así que cualquier sesión administrativa de PowerShell alertaba. Esta
+    hija la baja a nivel 0 solo para ese nombre exacto dentro de AppData\Local\Temp.
+    Riesgo residual: un fichero malicioso con ese mismo nombre no alertaría por 92213.
+  -->
+  <rule id="100117" level="0">
+    <if_sid>92213</if_sid>
+    <field name="win.eventdata.targetFilename" type="pcre2">(?i)\\AppData\\+Local\\+Temp\\+__PSScriptPolicyTest_[a-z0-9]{8}\.[a-z0-9]{3}\.ps1$</field>
+    <description>CTRL-02: fichero de prueba de política de PowerShell (benigno), no es T1105</description>
+  </rule>
+
+</group>
+
+<group name="windows,windows_defender,">
+
+  <!--
+    T-09 (T1003.001) por Defender: el antivirus detecta el intento de volcado de LSASS. Hija
+    de 62123/62124 (eventos 1116/1117 de Defender, sin técnica MITRE). Acota a amenazas de
+    robo de credenciales por el nombre (p. ej. HackTool:Win32/DumpLsass). Es la detección
+    que dispara con la condición de D-17 (Defender activo), aunque el volcado se bloquee.
+  -->
+  <rule id="100115" level="13">
+    <if_sid>62123,62124</if_sid>
+    <field name="win.eventdata.threat Name" type="pcre2">(?i)(lsass|dump|mimikatz|credential|procdump)</field>
+    <description>T-09 T1003.001: Defender detectó un volcado de credenciales ($(win.eventdata.threat Name))</description>
+    <mitre>
+      <id>T1003.001</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="zeek,dns,">
+
+  <!--
+    T-12 (T1071.004): C2/túnel por DNS. Zeek registra cada consulta en dns.log, pero Wazuh
+    no tiene regla para ellas. 100116 (nivel 0) identifica una consulta DNS de Zeek; 100113
+    cuenta la tasa por origen y alerta de un túnel. Un túnel genera decenas de consultas por
+    segundo a subdominios aleatorios de un dominio; el DNS legítimo (CTRL-04) no llega al
+    umbral. Mejora posible: enriquecer con la entropía del nombre.
+  -->
+  <rule id="100116" level="2">
+    <decoded_as>json</decoded_as>
+    <field name="query" type="pcre2">\.</field>
+    <field name="qtype_name" type="pcre2">\w</field>
+    <field name="id.resp_p">^53$</field>
+    <description>Zeek: consulta DNS de $(id.orig_h) a $(query)</description>
+  </rule>
+
+  <rule id="100113" level="10" frequency="40" timeframe="20">
+    <if_matched_sid>100116</if_matched_sid>
+    <same_field>id.orig_h</same_field>
+    <description>T-12 T1071.004: tasa anómala de consultas DNS desde $(id.orig_h) (posible túnel/C2)</description>
+    <mitre>
+      <id>T1071.004</id>
+    </mitre>
+  </rule>
+
+  <!--
+    T-13 (T1041/T1567): exfiltración por volumen. Zeek conn.log; orig_bytes es exclusivo de
+    Zeek (Suricata usa bytes_toserver y además perdió paquetes en la ráfaga de 25 MB). Salta
+    con >= 10 MB de salida (8+ dígitos) hacia un puerto que no es de servicio habitual. Las
+    víctimas no tienen Internet, así que una subida grande a un puerto raro es anómala.
+  -->
+  <rule id="100114" level="11">
+    <decoded_as>json</decoded_as>
+    <field name="orig_bytes" type="pcre2">^\d{8,}$</field>
+    <field name="id.resp_p" type="pcre2">^(?!80$|443$|53$|22$|445$|139$|3389$)\d+$</field>
+    <description>T-13 T1041: exfiltración, $(orig_bytes) bytes de $(id.orig_h) a $(id.resp_h):$(id.resp_p)</description>
+    <mitre>
+      <id>T1041</id>
+    </mitre>
+  </rule>
+
+</group>
+
+<group name="syslog,sshd,">
+
+  <!--
+    T-03 (T1110.001): fuerza bruta SSH. La serie detecta el patrón con 5763 (nivel 10),
+    pero lo mapea a T1110 genérico. 5760 (fallo de autenticación) sí trae la subtécnica
+    T1110.001. Esta regla aplica el umbral sobre 5760 por IP origen y conserva la
+    subtécnica que pide la matriz, además de la cuenta objetivo ($(dstuser)).
+  -->
+  <rule id="100103" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>5760</if_matched_sid>
+    <same_source_ip />
+    <description>T-03 T1110.001: fuerza bruta SSH desde $(srcip) contra $(dstuser)</description>
+    <mitre>
+      <id>T1110.001</id>
+    </mitre>
+  </rule>
+
+</group>

@@ -1,0 +1,31 @@
+Vagrant.configure("2") do |config|
+  config.vm.box = "bento/ubuntu-22.04"
+  config.vm.hostname = "victima-linux"
+
+  # Red de gestión (Host-Only)
+  config.vm.network "private_network", ip: "192.168.56.22"
+
+  # Red de objetivos (Internal, sin Internet)
+  config.vm.network "private_network", ip: "10.10.10.22",
+    virtualbox__intnet: "lab-objetivos"
+
+  config.vm.provider "virtualbox" do |vb|
+    vb.name = "victima-linux"
+    vb.memory = 2048
+    vb.cpus = 2
+    # La hora la da NTP desde el SOC; VBoxService la pisaría con la del host.
+    vb.customize ["setextradata", :id, "VBoxInternal/Devices/VMMDev/0/Config/GetHostTimeDisabled", "1"]
+  end
+
+  # Vectores de ataque compartidos (spec D-21, docs/superpowers/specs/2026-11-15-orquestador-pruebas-soc-design.md).
+  config.vm.synced_folder "../../attacks", "/vagrant-attacks"
+
+  # UTC y NTP desde el SOC (192.168.56.10)
+  config.vm.provision "hora", type: "shell", path: "provision/hora.sh"
+  # Servicio web vulnerable (DVWA)
+  config.vm.provision "dvwa", type: "shell", path: "provision/deploy-dvwa.sh"
+  # Agente Wazuh, auditd y FIM. Va después de DVWA: sus logs ya deben existir.
+  config.vm.provision "agente", type: "shell", path: "provision/install-agent-auditd.sh"
+  # Corta la salida por el NAT de control (siempre el último provisioner)
+  config.vm.provision "aislamiento", type: "shell", path: "provision/aislamiento.sh"
+end
